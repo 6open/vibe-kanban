@@ -151,6 +151,7 @@
       "clearReviewComments": "Clear review comments",
       "edit": "Edit message",
       "scrollToPreviousMessage": "Go to previous message",
+      "scrollToBottom": "Scroll to bottom",
       "reset": "Reset",
       "resetTooltip": "Reset to this point"
     },

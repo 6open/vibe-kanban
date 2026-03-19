@@ -39,6 +39,21 @@ pub async fn get_execution_process_by_id(
     Ok(ResponseJson(ApiResponse::success(execution_process)))
 }
 
+pub async fn get_execution_processes_by_session(
+    State(deployment): State<DeploymentImpl>,
+    Query(query): Query<SessionExecutionProcessQuery>,
+) -> Result<ResponseJson<ApiResponse<Vec<ExecutionProcess>>>, ApiError> {
+    let show_soft_deleted = query.show_soft_deleted.unwrap_or(false);
+    let processes = ExecutionProcess::find_by_session_id(
+        &deployment.db().pool,
+        query.session_id,
+        show_soft_deleted,
+    )
+    .await?;
+
+    Ok(ResponseJson(ApiResponse::success(processes)))
+}
+
 pub async fn stream_raw_logs_ws(
     ws: SignedWsUpgrade,
     State(deployment): State<DeploymentImpl>,
@@ -281,6 +296,7 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
         ));
 
     let workspaces_router = Router::new()
+        .route("/", get(get_execution_processes_by_session))
         .route(
             "/stream/session/ws",
             get(stream_execution_processes_by_session_ws),

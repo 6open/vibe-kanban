@@ -406,6 +406,7 @@
       "clearReviewComments": "清除審查評論",
       "edit": "編輯訊息",
       "scrollToPreviousMessage": "Go to previous message",
+      "scrollToBottom": "Scroll to bottom",
       "reset": "重設",
       "resetTooltip": "重設到此時點"
     },

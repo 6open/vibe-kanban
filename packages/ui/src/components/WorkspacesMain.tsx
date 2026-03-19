@@ -61,11 +61,11 @@ export function WorkspacesMain({
             <button
               type="button"
               onClick={onScrollToBottom}
-              className="absolute bottom-2 right-4 z-10 pointer-events-auto flex items-center justify-center size-8 rounded-full bg-secondary/80 backdrop-blur-sm border border-secondary text-low hover:text-normal hover:bg-secondary shadow-md transition-all"
+              className="absolute bottom-4 right-5 z-10 pointer-events-auto flex items-center justify-center size-11 rounded-full border border-brand/70 bg-brand text-on-brand shadow-lg ring-4 ring-brand/20 transition-all hover:scale-105 hover:bg-brand-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
               aria-label="Scroll to bottom"
               title="Scroll to bottom"
             >
-              <ArrowDownIcon className="size-icon-base" weight="bold" />
+              <ArrowDownIcon className="size-icon-lg" weight="bold" />
             </button>
           </div>
         </div>

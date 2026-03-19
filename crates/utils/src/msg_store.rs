@@ -101,6 +101,43 @@ impl MsgStore {
             .collect()
     }
 
+    /// Trim in-memory history to the most-recent messages that fit within `keep_bytes`.
+    /// Returns `(removed_entries, removed_bytes)`.
+    pub fn retain_tail_bytes(&self, keep_bytes: usize) -> (usize, usize) {
+        let mut inner = self.inner.write().unwrap();
+        let original_len = inner.history.len();
+        let original_bytes = inner.total_bytes;
+
+        if original_len == 0 {
+            return (0, 0);
+        }
+
+        if keep_bytes == 0 {
+            inner.history.clear();
+            inner.total_bytes = 0;
+            return (original_len, original_bytes);
+        }
+
+        let mut kept = VecDeque::new();
+        let mut kept_bytes = 0usize;
+
+        for stored in inner.history.iter().rev() {
+            if !kept.is_empty() && kept_bytes.saturating_add(stored.bytes) > keep_bytes {
+                break;
+            }
+            kept.push_front(stored.clone());
+            kept_bytes = kept_bytes.saturating_add(stored.bytes);
+        }
+
+        inner.history = kept;
+        inner.total_bytes = kept_bytes;
+
+        (
+            original_len.saturating_sub(inner.history.len()),
+            original_bytes.saturating_sub(inner.total_bytes),
+        )
+    }
+
     /// History then live, as `LogMsg`.
     pub fn history_plus_stream(
         &self,

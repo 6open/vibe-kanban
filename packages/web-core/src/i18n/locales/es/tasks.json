@@ -406,6 +406,7 @@
       "clearReviewComments": "Limpiar comentarios de revisión",
       "edit": "Editar mensaje",
       "scrollToPreviousMessage": "Go to previous message",
+      "scrollToBottom": "Scroll to bottom",
       "reset": "Restablecer",
       "resetTooltip": "Restablecer a este punto"
     },

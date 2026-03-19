@@ -55,12 +55,13 @@ export const WorkspacesMainContainer = forwardRef<
   const { diffStats } = useWorkspaceContext();
   const containerRef = useRef<HTMLElement>(null);
   const conversationListRef = useRef<ConversationListHandle>(null);
+  const displaySession = selectedSession ?? sessions[0];
 
   // Create WorkspaceWithSession for ConversationList
   const workspaceWithSession = useMemo(() => {
     if (!selectedWorkspace) return undefined;
-    return createWorkspaceWithSession(selectedWorkspace, selectedSession);
-  }, [selectedWorkspace, selectedSession]);
+    return createWorkspaceWithSession(selectedWorkspace, displaySession);
+  }, [selectedWorkspace, displaySession]);
 
   const handleScrollToPreviousMessage = useCallback(() => {
     conversationListRef.current?.scrollToPreviousUserMessage();
@@ -88,6 +89,7 @@ export const WorkspacesMainContainer = forwardRef<
           <ConversationList
             ref={conversationListRef}
             attempt={workspaceWithSession}
+            onAtBottomChange={handleAtBottomChange}
           />
         </RetryUiProvider>
       </div>

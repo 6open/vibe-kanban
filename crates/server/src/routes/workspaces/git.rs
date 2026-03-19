@@ -16,7 +16,7 @@ use db::models::{
     workspace_repo::WorkspaceRepo,
 };
 use deployment::Deployment;
-use git::{ConflictOp, GitCliError, GitServiceError};
+use git::{ConflictOp, DiffTarget, GitCliError, GitServiceError};
 use git2::BranchType;
 use serde::{Deserialize, Serialize};
 use services::services::{container::ContainerService, diff_stream, remote_sync};
@@ -137,6 +137,7 @@ pub enum RenameBranchError {
 
 pub fn router() -> Router<DeploymentImpl> {
     Router::new()
+        .route("/diff/file", get(get_diff_file))
         .route("/status", get(get_workspace_branch_status))
         .route("/diff/ws", get(stream_diff_ws))
         .route("/merge", post(merge_workspace))
@@ -174,6 +175,81 @@ pub async fn stream_diff_ws(
     deployment: State<DeploymentImpl>,
 ) -> impl IntoResponse {
     stream_workspace_diff_ws(ws, query, workspace, deployment).await
+}
+
+#[derive(Debug, Deserialize, Serialize, TS)]
+pub struct DiffFileQuery {
+    pub path: String,
+}
+
+#[axum::debug_handler]
+pub async fn get_diff_file(
+    Extension(workspace): Extension<Workspace>,
+    State(deployment): State<DeploymentImpl>,
+    query: axum::extract::Query<DiffFileQuery>,
+) -> Result<ResponseJson<ApiResponse<Option<utils::diff::Diff>>>, ApiError> {
+    let requested_path = query.path.trim().trim_start_matches('/').to_string();
+    if requested_path.is_empty() {
+        return Err(ApiError::BadRequest("path is required".to_string()));
+    }
+
+    let pool = &deployment.db().pool;
+    let workspace_repos =
+        WorkspaceRepo::find_repos_with_target_branch_for_workspace(pool, workspace.id).await?;
+
+    let selected = workspace_repos.into_iter().find_map(|item| {
+        let prefix = format!("{}/", item.repo.name);
+        requested_path
+            .strip_prefix(&prefix)
+            .map(|relative_path| (item, relative_path.to_string()))
+    });
+
+    let Some((repo_with_target, relative_path)) = selected else {
+        return Ok(ResponseJson(ApiResponse::success(None)));
+    };
+
+    if relative_path.is_empty() {
+        return Ok(ResponseJson(ApiResponse::success(None)));
+    }
+
+    let container_ref = deployment
+        .container()
+        .ensure_container_exists(&workspace)
+        .await?;
+    let worktree_path = PathBuf::from(container_ref).join(&repo_with_target.repo.name);
+
+    let base_commit = deployment.git().get_base_commit(
+        &repo_with_target.repo.path,
+        &workspace.branch,
+        &repo_with_target.target_branch,
+    )?;
+
+    let path_filter = [relative_path.as_str()];
+    let diffs = deployment.git().get_diffs(
+        DiffTarget::Worktree {
+            worktree_path: &worktree_path,
+            base_commit: &base_commit,
+        },
+        Some(&path_filter),
+    )?;
+
+    let mut selected_diff = diffs.into_iter().find(|diff| {
+        diff.new_path.as_deref() == Some(relative_path.as_str())
+            || diff.old_path.as_deref() == Some(relative_path.as_str())
+    });
+
+    if let Some(diff) = selected_diff.as_mut() {
+        let prefix = &repo_with_target.repo.name;
+        if let Some(old_path) = diff.old_path.take() {
+            diff.old_path = Some(format!("{prefix}/{old_path}"));
+        }
+        if let Some(new_path) = diff.new_path.take() {
+            diff.new_path = Some(format!("{prefix}/{new_path}"));
+        }
+        diff.repo_id = Some(repo_with_target.repo.id);
+    }
+
+    Ok(ResponseJson(ApiResponse::success(selected_diff)))
 }
 
 #[axum::debug_handler]

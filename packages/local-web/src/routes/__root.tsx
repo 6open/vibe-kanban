@@ -21,9 +21,11 @@ function ExecutionProcessesProviderWrapper({
 }: {
   children: ReactNode;
 }) {
-  const { selectedSessionId } = useWorkspaceContext();
+  const { selectedSessionId, sessions } = useWorkspaceContext();
+  const effectiveSessionId = selectedSessionId ?? sessions[0]?.id;
+
   return (
-    <ExecutionProcessesProvider sessionId={selectedSessionId}>
+    <ExecutionProcessesProvider sessionId={effectiveSessionId}>
       {children}
     </ExecutionProcessesProvider>
   );

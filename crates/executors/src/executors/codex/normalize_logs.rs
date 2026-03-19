@@ -547,6 +547,17 @@ const SUPPRESSED_STDERR_PATTERNS: &[&str] = &[
     "state db missing rollout path for",
 ];
 
+const DEFAULT_CONTEXT_COMPACT_KEEP_HISTORY_KB: usize = 1024;
+
+fn context_compact_keep_history_bytes() -> usize {
+    std::env::var("VK_CODEX_COMPACT_KEEP_HISTORY_KB")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(DEFAULT_CONTEXT_COMPACT_KEEP_HISTORY_KB)
+        .max(64)
+        .saturating_mul(1024)
+}
+
 /// Codex-specific stderr normalizer that filters noisy internal messages.
 fn normalize_codex_stderr_logs(
     msg_store: Arc<MsgStore>,
@@ -1399,6 +1410,17 @@ pub fn normalize_logs(
                     }
                 }
                 EventMsg::ContextCompacted(..) => {
+                    let keep_bytes = context_compact_keep_history_bytes();
+                    let (removed_entries, removed_bytes) = msg_store.retain_tail_bytes(keep_bytes);
+                    msg_store.push_patch(ConversationPatch::clear_entries());
+                    entry_index.reset();
+                    state = LogState::new(entry_index.clone());
+                    tracing::info!(
+                        removed_entries,
+                        removed_bytes,
+                        keep_bytes,
+                        "Codex context compaction detected; trimmed in-memory session history"
+                    );
                     add_normalized_entry(
                         &msg_store,
                         &entry_index,

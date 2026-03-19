@@ -40,6 +40,7 @@ export const useJsonPatchWsStream = <T extends object>(
   const [isConnected, setIsConnected] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isInitializedRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const dataRef = useRef<T | undefined>(undefined);
   const retryTimerRef = useRef<number | null>(null);
@@ -77,6 +78,7 @@ export const useJsonPatchWsStream = <T extends object>(
       setData(undefined);
       setIsConnected(false);
       setIsInitialized(false);
+      isInitializedRef.current = false;
       setError(null);
       dataRef.current = undefined;
       return;
@@ -144,6 +146,7 @@ export const useJsonPatchWsStream = <T extends object>(
 
               // Handle Ready messages (initial data has been sent)
               if ('Ready' in msg) {
+                isInitializedRef.current = true;
                 setIsInitialized(true);
               }
 
@@ -165,25 +168,55 @@ export const useJsonPatchWsStream = <T extends object>(
             setError('Connection failed');
           };
 
-          ws.onclose = (evt) => {
+          ws.onclose = () => {
             setIsConnected(false);
             wsRef.current = null;
 
-            // Do not reconnect if we received a finished message or clean close
-            if (
-              cancelled ||
-              finishedRef.current ||
-              (evt?.code === 1000 && evt?.wasClean)
-            ) {
+            if (cancelled || finishedRef.current) {
               return;
             }
 
-            // Otherwise, reconnect on unexpected/error closures
+            if (!isInitializedRef.current) {
+              setError(
+                (previous) =>
+                  previous ?? 'Connection closed before initial data'
+              );
+            }
+
+            // Reconnect on any non-finished close to avoid hanging forever.
             retryAttemptsRef.current += 1;
             scheduleReconnect();
           };
 
           wsRef.current = ws;
+
+          // Handle race conditions where the socket state changes before
+          // callbacks above are attached (can happen on fast connect failures).
+          if (ws.readyState === WebSocket.OPEN) {
+            setError(null);
+            setIsConnected(true);
+            retryAttemptsRef.current = 0;
+            if (retryTimerRef.current) {
+              window.clearTimeout(retryTimerRef.current);
+              retryTimerRef.current = null;
+            }
+          } else if (
+            ws.readyState === WebSocket.CLOSING ||
+            ws.readyState === WebSocket.CLOSED
+          ) {
+            if (!cancelled && !finishedRef.current) {
+              if (!isInitializedRef.current) {
+                setError(
+                  (previous) =>
+                    previous ?? 'Connection closed before initial data'
+                );
+              }
+              setIsConnected(false);
+              wsRef.current = null;
+              retryAttemptsRef.current += 1;
+              scheduleReconnect();
+            }
+          }
         } catch (error) {
           if (cancelled) {
             return;
@@ -220,6 +253,7 @@ export const useJsonPatchWsStream = <T extends object>(
       dataRef.current = undefined;
       setData(undefined);
       setIsInitialized(false);
+      isInitializedRef.current = false;
     };
   }, [
     endpoint,

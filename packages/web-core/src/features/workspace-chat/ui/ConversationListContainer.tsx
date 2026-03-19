@@ -18,7 +18,6 @@ import {
 } from 'react';
 import { SpinnerIcon } from '@phosphor-icons/react';
 
-import { cn } from '@/shared/lib/utils';
 import {
   INITIAL_TOP_ITEM,
   InitialDataScrollModifier,
@@ -81,15 +80,17 @@ const ScrollToTopOfLastItem: ScrollModifier = {
   },
 };
 
-const ItemContent: VirtuosoMessageListProps<
-  DisplayEntry,
-  MessageListContext
->['ItemContent'] = ({ data, context }) => {
+function renderConversationEntry(
+  data: DisplayEntry,
+  context: MessageListContext | undefined
+) {
   const attempt = context?.attempt;
   const resetAction = context?.resetAction;
 
-  // Handle aggregated tool groups (file_read, search, web_fetch)
   if (isAggregatedGroup(data)) {
+    if (!attempt || !resetAction) {
+      return null;
+    }
     return (
       <DisplayConversationEntry
         expansionKey={data.patchKey}
@@ -104,8 +105,10 @@ const ItemContent: VirtuosoMessageListProps<
     );
   }
 
-  // Handle aggregated diff groups (file_edit by same path)
   if (isAggregatedDiffGroup(data)) {
+    if (!attempt || !resetAction) {
+      return null;
+    }
     return (
       <DisplayConversationEntry
         expansionKey={data.patchKey}
@@ -120,8 +123,10 @@ const ItemContent: VirtuosoMessageListProps<
     );
   }
 
-  // Handle aggregated thinking groups (thinking entries in previous turns)
   if (isAggregatedThinkingGroup(data)) {
+    if (!attempt || !resetAction) {
+      return null;
+    }
     return (
       <DisplayConversationEntry
         expansionKey={data.patchKey}
@@ -142,7 +147,10 @@ const ItemContent: VirtuosoMessageListProps<
   if (data.type === 'STDERR') {
     return <p>{data.content}</p>;
   }
-  if (data.type === 'NORMALIZED_ENTRY' && attempt) {
+  if (data.type === 'NORMALIZED_ENTRY') {
+    if (!attempt || !resetAction) {
+      return null;
+    }
     return (
       <DisplayConversationEntry
         expansionKey={data.patchKey}
@@ -158,6 +166,13 @@ const ItemContent: VirtuosoMessageListProps<
   }
 
   return null;
+}
+
+const ItemContent: VirtuosoMessageListProps<
+  DisplayEntry,
+  MessageListContext
+>['ItemContent'] = ({ data, context }) => {
+  return renderConversationEntry(data, context);
 };
 
 const computeItemKey: VirtuosoMessageListProps<
@@ -170,6 +185,25 @@ const itemIdentity: VirtuosoMessageListProps<
   MessageListContext
 >['itemIdentity'] = (item) => item.patchKey;
 
+function getNormalizedVirtuosoLicenseKey() {
+  const raw = import.meta.env.VITE_PUBLIC_REACT_VIRTUOSO_LICENSE_KEY;
+  if (typeof raw !== 'string') {
+    return '';
+  }
+
+  const normalized = raw.trim();
+  if (!normalized) {
+    return '';
+  }
+
+  const lower = normalized.toLowerCase();
+  if (lower === 'undefined' || lower === 'null') {
+    return '';
+  }
+
+  return normalized;
+}
+
 export const ConversationList = forwardRef<
   ConversationListHandle,
   ConversationListProps
@@ -177,14 +211,18 @@ export const ConversationList = forwardRef<
   const resetAction = useResetProcess();
   const [channelData, setChannelData] =
     useState<DataWithScrollModifier<DisplayEntry> | null>(null);
+  const channelDataRef = useRef<DataWithScrollModifier<DisplayEntry> | null>(
+    null
+  );
   const [loading, setLoading] = useState(true);
-  const { setEntries, reset } = useEntries();
+  const { setEntries } = useEntries();
   const pendingUpdateRef = useRef<{
     entries: PatchTypeWithKey[];
     addType: AddEntryType;
     loading: boolean;
   } | null>(null);
   const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attemptSwitchAtRef = useRef(Date.now());
 
   const lastAtBottomRef = useRef(true);
   const handleScroll = useCallback(
@@ -243,10 +281,18 @@ export const ConversationList = forwardRef<
   const canConfigure = repos.length > 0;
 
   useEffect(() => {
+    channelDataRef.current = channelData;
+  }, [channelData]);
+
+  useEffect(() => {
+    if (debounceTimeoutRef.current) {
+      clearTimeout(debounceTimeoutRef.current);
+      debounceTimeoutRef.current = null;
+    }
+    pendingUpdateRef.current = null;
+    attemptSwitchAtRef.current = Date.now();
     setLoading(true);
-    setChannelData(null);
-    reset();
-  }, [attempt.id, reset]);
+  }, [attempt.id]);
 
   useEffect(() => {
     return () => {
@@ -306,12 +352,26 @@ export const ConversationList = forwardRef<
         return true;
       });
 
+      const keepPreviousDuringSwitch =
+        loading &&
+        pending.loading &&
+        filteredEntries.length === 0 &&
+        (Array.isArray(channelDataRef.current?.data)
+          ? channelDataRef.current.data.length
+          : 0) > 0 &&
+        Date.now() - attemptSwitchAtRef.current < 1200;
+
+      if (keepPreviousDuringSwitch) {
+        setEntries(pending.entries);
+        return;
+      }
+
       setChannelData({ data: filteredEntries, scrollModifier });
       setEntries(pending.entries);
 
-      if (loading) {
-        setLoading(pending.loading);
-      }
+      setLoading((currentLoading) =>
+        currentLoading ? pending.loading : currentLoading
+      );
     }, 100);
   };
 
@@ -320,6 +380,8 @@ export const ConversationList = forwardRef<
     hasCleanupScriptRun,
     hasRunningProcess,
     isFirstTurn,
+    isProcessListLoading,
+    hasConversationProcesses,
   } = useConversationHistory({ attempt, onEntriesUpdated });
 
   // Determine if there are entries to show placeholders
@@ -337,6 +399,9 @@ export const ConversationList = forwardRef<
     isFirstTurn;
 
   const messageListRef = useRef<VirtuosoMessageListMethods | null>(null);
+  const fallbackScrollRef = useRef<HTMLDivElement | null>(null);
+  const virtuosoLicenseKey = getNormalizedVirtuosoLicenseKey();
+  const hasVirtuosoLicense = virtuosoLicenseKey.length > 0;
   const messageListContext = useMemo(
     () => ({
       attempt,
@@ -357,115 +422,251 @@ export const ConversationList = forwardRef<
     ]
   );
 
+  const isUserMessageEntry = useCallback((entry: DisplayEntry) => {
+    if (!('type' in entry)) {
+      return false;
+    }
+    if (
+      entry.type !== 'NORMALIZED_ENTRY' ||
+      typeof entry.content === 'string'
+    ) {
+      return false;
+    }
+    return entry.content.entry_type.type === 'user_message';
+  }, []);
+
+  const handleFallbackScrollEvent = useCallback(() => {
+    const container = fallbackScrollRef.current;
+    if (!container) return;
+
+    const atBottom =
+      container.scrollTop + container.clientHeight >=
+      container.scrollHeight - 8;
+
+    if (atBottom !== lastAtBottomRef.current) {
+      lastAtBottomRef.current = atBottom;
+      onAtBottomChange?.(atBottom);
+    }
+  }, [onAtBottomChange]);
+
+  useEffect(() => {
+    if (hasVirtuosoLicense) {
+      return;
+    }
+
+    const container = fallbackScrollRef.current;
+    if (!container) {
+      return;
+    }
+
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: 'auto',
+    });
+
+    const atBottom =
+      container.scrollTop + container.clientHeight >=
+      container.scrollHeight - 8;
+    if (atBottom !== lastAtBottomRef.current) {
+      lastAtBottomRef.current = atBottom;
+      onAtBottomChange?.(atBottom);
+    }
+  }, [hasVirtuosoLicense, entries.length, onAtBottomChange]);
+
   // Expose scroll to previous user message functionality via ref
   useImperativeHandle(
     ref,
     () => ({
       scrollToPreviousUserMessage: () => {
         const data = channelData?.data;
-        if (!data || !messageListRef.current) return;
-
-        // Get currently rendered items to find visible range
-        const rendered = messageListRef.current.data.getCurrentlyRendered();
-        if (!rendered.length) return;
-
-        // Find the index of the first visible item in the full data array
-        const firstVisibleKey = rendered[0]?.patchKey;
-        const firstVisibleIndex = data.findIndex(
-          (item) => item.patchKey === firstVisibleKey
-        );
-
-        // Find all user message indices
-        const userMessageIndices: number[] = [];
-        data.forEach((item, index) => {
-          if (
-            item.type === 'NORMALIZED_ENTRY' &&
-            item.content.entry_type.type === 'user_message'
-          ) {
-            userMessageIndices.push(index);
-          }
-        });
-
-        // Find the user message before the first visible item
-        const targetIndex = userMessageIndices
-          .reverse()
-          .find((idx) => idx < firstVisibleIndex);
-
-        if (targetIndex !== undefined) {
-          messageListRef.current.scrollToItem({
-            index: targetIndex,
-            align: 'start',
-            behavior: 'smooth',
-          });
+        if (!data) {
+          return;
         }
+
+        if (hasVirtuosoLicense) {
+          if (!messageListRef.current) return;
+
+          const rendered = messageListRef.current.data.getCurrentlyRendered();
+          if (!rendered.length) return;
+
+          const firstVisibleKey = rendered[0]?.patchKey;
+          const firstVisibleIndex = data.findIndex(
+            (item) => item.patchKey === firstVisibleKey
+          );
+
+          const userMessageIndices: number[] = [];
+          data.forEach((item, index) => {
+            if (
+              item.type === 'NORMALIZED_ENTRY' &&
+              item.content.entry_type.type === 'user_message'
+            ) {
+              userMessageIndices.push(index);
+            }
+          });
+
+          const targetIndex = userMessageIndices
+            .reverse()
+            .find((idx) => idx < firstVisibleIndex);
+
+          if (targetIndex !== undefined) {
+            messageListRef.current.scrollToItem({
+              index: targetIndex,
+              align: 'start',
+              behavior: 'smooth',
+            });
+          }
+          return;
+        }
+
+        const container = fallbackScrollRef.current;
+        if (!container) {
+          return;
+        }
+
+        const userNodes = Array.from(
+          container.querySelectorAll<HTMLElement>('[data-user-message="true"]')
+        );
+        if (userNodes.length === 0) {
+          return;
+        }
+
+        const target =
+          userNodes
+            .reverse()
+            .find((node) => node.offsetTop < container.scrollTop - 8) ??
+          userNodes[0];
+
+        container.scrollTo({
+          top: Math.max(target.offsetTop - 8, 0),
+          behavior: 'smooth',
+        });
       },
       scrollToBottom: () => {
-        if (!messageListRef.current) return;
-        messageListRef.current.scrollToItem({
-          index: 'LAST',
-          align: 'end',
+        if (hasVirtuosoLicense) {
+          if (!messageListRef.current) return;
+          messageListRef.current.scrollToItem({
+            index: 'LAST',
+            align: 'end',
+            behavior: 'smooth',
+          });
+          return;
+        }
+
+        const container = fallbackScrollRef.current;
+        if (!container) {
+          return;
+        }
+
+        container.scrollTo({
+          top: container.scrollHeight,
           behavior: 'smooth',
         });
       },
     }),
-    [channelData]
+    [channelData, hasVirtuosoLicense]
   );
 
   // Determine if content is ready to show (has data or finished loading)
   const hasContent = !loading || (channelData?.data?.length ?? 0) > 0;
+  const showEmptyState =
+    hasContent &&
+    entries.length === 0 &&
+    !isProcessListLoading &&
+    !hasConversationProcesses;
+  const messageListNode = (
+    <VirtuosoMessageList<DisplayEntry, MessageListContext>
+      ref={messageListRef}
+      className="h-full scrollbar-none"
+      data={channelData}
+      initialLocation={INITIAL_TOP_ITEM}
+      context={messageListContext}
+      computeItemKey={computeItemKey}
+      itemIdentity={itemIdentity}
+      ItemContent={ItemContent}
+      onScroll={handleScroll}
+      Header={({ context }) => (
+        <div className="pt-2">
+          {context?.showSetupPlaceholder && (
+            <div className="my-base px-double">
+              <ChatScriptPlaceholder
+                type="setup"
+                onConfigure={context.onConfigureSetup}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      Footer={({ context }) => (
+        <div className="pb-2">
+          {context?.showCleanupPlaceholder && (
+            <div className="my-base px-double">
+              <ChatScriptPlaceholder
+                type="cleanup"
+                onConfigure={context.onConfigureCleanup}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    />
+  );
+  const fallbackMessageListNode = (
+    <div
+      ref={fallbackScrollRef}
+      className="h-full overflow-y-auto scrollbar-none"
+      onScroll={handleFallbackScrollEvent}
+    >
+      <div className="pt-2">
+        {messageListContext.showSetupPlaceholder && (
+          <div className="my-base px-double">
+            <ChatScriptPlaceholder
+              type="setup"
+              onConfigure={messageListContext.onConfigureSetup}
+            />
+          </div>
+        )}
+      </div>
+      {entries.map((entry) => (
+        <div
+          key={`fallback-${entry.patchKey}`}
+          data-user-message={isUserMessageEntry(entry) ? 'true' : undefined}
+        >
+          {renderConversationEntry(entry, messageListContext)}
+        </div>
+      ))}
+      <div className="pb-2">
+        {messageListContext.showCleanupPlaceholder && (
+          <div className="my-base px-double">
+            <ChatScriptPlaceholder
+              type="cleanup"
+              onConfigure={messageListContext.onConfigureCleanup}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <ApprovalFormProvider>
-      <div
-        className={cn(
-          'virtuoso-license-wrapper relative h-full overflow-hidden transition-opacity duration-300',
-          hasContent ? 'opacity-100' : 'opacity-0'
-        )}
-      >
+      <div className="virtuoso-license-wrapper relative h-full overflow-hidden">
         {!hasContent && (
           <div className="absolute inset-0 flex items-center justify-center z-10">
             <SpinnerIcon className="size-6 animate-spin text-low" />
           </div>
         )}
-        <VirtuosoMessageListLicense
-          licenseKey={import.meta.env.VITE_PUBLIC_REACT_VIRTUOSO_LICENSE_KEY}
-        >
-          <VirtuosoMessageList<DisplayEntry, MessageListContext>
-            ref={messageListRef}
-            className="h-full scrollbar-none"
-            data={channelData}
-            initialLocation={INITIAL_TOP_ITEM}
-            context={messageListContext}
-            computeItemKey={computeItemKey}
-            itemIdentity={itemIdentity}
-            ItemContent={ItemContent}
-            onScroll={handleScroll}
-            Header={({ context }) => (
-              <div className="pt-2">
-                {context?.showSetupPlaceholder && (
-                  <div className="my-base px-double">
-                    <ChatScriptPlaceholder
-                      type="setup"
-                      onConfigure={context.onConfigureSetup}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-            Footer={({ context }) => (
-              <div className="pb-2">
-                {context?.showCleanupPlaceholder && (
-                  <div className="my-base px-double">
-                    <ChatScriptPlaceholder
-                      type="cleanup"
-                      onConfigure={context.onConfigureCleanup}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          />
-        </VirtuosoMessageListLicense>
+        {showEmptyState && (
+          <div className="absolute inset-0 flex items-center justify-center z-[1] pointer-events-none">
+            <p className="text-sm text-low">No conversation yet.</p>
+          </div>
+        )}
+        {virtuosoLicenseKey ? (
+          <VirtuosoMessageListLicense licenseKey={virtuosoLicenseKey}>
+            {messageListNode}
+          </VirtuosoMessageListLicense>
+        ) : (
+          fallbackMessageListNode
+        )}
       </div>
     </ApprovalFormProvider>
   );

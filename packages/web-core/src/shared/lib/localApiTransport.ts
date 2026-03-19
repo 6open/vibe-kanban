@@ -3,6 +3,8 @@ export interface LocalApiTransport {
   openWebSocket: (pathOrUrl: string) => Promise<WebSocket> | WebSocket;
 }
 
+let authRedirectInFlight = false;
+
 function isAbsoluteUrl(pathOrUrl: string): boolean {
   return /^https?:\/\//i.test(pathOrUrl) || /^wss?:\/\//i.test(pathOrUrl);
 }
@@ -30,6 +32,50 @@ const defaultTransport: LocalApiTransport = {
 
 let transport: LocalApiTransport = defaultTransport;
 
+function canAutoRedirectToPasswordLogin(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const hostname = window.location.hostname;
+  if (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1'
+  ) {
+    return false;
+  }
+
+  return !window.location.pathname.startsWith('/__vk_auth/');
+}
+
+function redirectToPasswordLogin() {
+  if (!canAutoRedirectToPasswordLogin() || authRedirectInFlight) {
+    return;
+  }
+
+  authRedirectInFlight = true;
+  const target = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  window.location.assign(target || '/');
+}
+
+async function shouldRedirectAfterUnauthorizedWsClose(): Promise<boolean> {
+  if (!canAutoRedirectToPasswordLogin()) {
+    return false;
+  }
+
+  try {
+    const response = await fetch('/api/health', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    return response.status === 401;
+  } catch {
+    return false;
+  }
+}
+
 export function setLocalApiTransport(nextTransport: LocalApiTransport | null) {
   transport = nextTransport ?? defaultTransport;
 }
@@ -38,13 +84,47 @@ export async function makeLocalApiRequest(
   pathOrUrl: string,
   init: RequestInit = {}
 ): Promise<Response> {
-  return transport.request(pathOrUrl, init);
+  const response = await transport.request(pathOrUrl, init);
+  if (response.status === 401 && isLocalApiPath(pathOrUrl)) {
+    redirectToPasswordLogin();
+  }
+  return response;
 }
 
 export async function openLocalApiWebSocket(
   pathOrUrl: string
 ): Promise<WebSocket> {
-  return transport.openWebSocket(pathOrUrl);
+  const ws = await transport.openWebSocket(pathOrUrl);
+
+  if (isLocalApiPath(pathOrUrl)) {
+    let hasAnyMessage = false;
+
+    ws.addEventListener(
+      'message',
+      () => {
+        hasAnyMessage = true;
+      },
+      { once: true }
+    );
+
+    ws.addEventListener(
+      'close',
+      () => {
+        if (hasAnyMessage) {
+          return;
+        }
+
+        void (async () => {
+          if (await shouldRedirectAfterUnauthorizedWsClose()) {
+            redirectToPasswordLogin();
+          }
+        })();
+      },
+      { once: true }
+    );
+  }
+
+  return ws;
 }
 
 export function isLocalApiPath(pathOrUrl: string): boolean {

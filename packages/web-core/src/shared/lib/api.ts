@@ -38,6 +38,7 @@ import {
   AvailabilityInfo,
   BaseCodingAgent,
   ExecutorConfig,
+  Diff,
   DraftFollowUpData,
   AgentPresetOptionsQuery,
   RunAgentSetupRequest,
@@ -468,6 +469,16 @@ export const workspacesApi = {
       `/api/workspaces/${workspaceId}/git/status`
     );
     return handleApiResponse<RepoBranchStatus[]>(response);
+  },
+
+  getDiffFile: async (
+    workspaceId: string,
+    path: string
+  ): Promise<Diff | null> => {
+    const response = await makeRequest(
+      `/api/workspaces/${workspaceId}/git/diff/file?path=${encodeURIComponent(path)}`
+    );
+    return handleApiResponse<Diff | null>(response);
   },
 
   getRepos: async (workspaceId: string): Promise<RepoWithTargetBranch[]> => {

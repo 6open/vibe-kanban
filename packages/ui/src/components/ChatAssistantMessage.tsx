@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ChatEntryContainer } from './ChatEntryContainer';
 
 export interface ChatAssistantMessageRenderProps {
   content: string;
@@ -16,5 +17,9 @@ export function ChatAssistantMessage({
   workspaceId,
   renderMarkdown,
 }: ChatAssistantMessageProps) {
-  return renderMarkdown({ content, workspaceId });
+  return (
+    <ChatEntryContainer variant="assistant" title="AI" expanded>
+      {renderMarkdown({ content, workspaceId })}
+    </ChatEntryContainer>
+  );
 }

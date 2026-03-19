@@ -75,5 +75,6 @@ pub fn router(deployment: DeploymentImpl) -> IntoMakeService<Router> {
         .route("/", get(frontend::serve_frontend_root))
         .route("/{*path}", get(frontend::serve_frontend))
         .nest("/api", api_routes)
+        .layer(axum::middleware::from_fn(middleware::require_web_password))
         .into_make_service()
 }

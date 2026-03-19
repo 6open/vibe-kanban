@@ -151,6 +151,7 @@
       "clearReviewComments": "Effacer les commentaires de révision",
       "edit": "Modifier le message",
       "scrollToPreviousMessage": "Go to previous message",
+      "scrollToBottom": "Scroll to bottom",
       "reset": "Réinitialiser",
       "resetTooltip": "Réinitialiser à ce point"
     },

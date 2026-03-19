@@ -406,6 +406,7 @@
       "clearReviewComments": "レビューコメントをクリア",
       "edit": "メッセージを編集",
       "scrollToPreviousMessage": "Go to previous message",
+      "scrollToBottom": "Scroll to bottom",
       "reset": "リセット",
       "resetTooltip": "この時点にリセット"
     },

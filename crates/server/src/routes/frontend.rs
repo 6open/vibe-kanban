@@ -25,6 +25,11 @@ async fn serve_file(path: &str) -> impl IntoResponse + use<> {
     match file {
         Some(content) => {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
+            let cache_control = if path.starts_with("assets/") {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-store"
+            };
 
             Response::builder()
                 .status(StatusCode::OK)
@@ -32,6 +37,7 @@ async fn serve_file(path: &str) -> impl IntoResponse + use<> {
                     header::CONTENT_TYPE,
                     HeaderValue::from_str(mime.as_ref()).unwrap(),
                 )
+                .header(header::CACHE_CONTROL, HeaderValue::from_static(cache_control))
                 .body(Body::from(content.data.into_owned()))
                 .unwrap()
         }
@@ -41,6 +47,10 @@ async fn serve_file(path: &str) -> impl IntoResponse + use<> {
                 Response::builder()
                     .status(StatusCode::OK)
                     .header(header::CONTENT_TYPE, HeaderValue::from_static("text/html"))
+                    .header(
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("no-store"),
+                    )
                     .body(Body::from(index.data.into_owned()))
                     .unwrap()
             } else {

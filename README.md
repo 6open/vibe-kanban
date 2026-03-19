@@ -127,6 +127,12 @@ The following environment variables can be configured at build time or runtime:
 | `VK_SHARED_API_BASE` | Runtime | Not set | Base URL for the remote/cloud API used by the local desktop app |
 | `VK_SHARED_RELAY_API_BASE` | Runtime | Not set | Base URL for the relay API used by tunnel-mode connections |
 | `VK_TUNNEL` | Runtime | Not set | Enable relay tunnel mode when set (requires relay API base URL) |
+| `VK_SESSION_COMPRESSION_ENABLED` | Runtime | `true` | Enable automatic session log compression for oversized execution logs |
+| `VK_SESSION_COMPRESSION_MAX_FILE_MB` | Runtime | `64` | Compress a process log file when it exceeds this size (MiB) |
+| `VK_SESSION_COMPRESSION_KEEP_TAIL_MB` | Runtime | `12` | When compressing, keep only this much tail data (MiB) plus a compression notice |
+| `VK_WEB_PASSWORD` | Runtime | Not set | Enable host-scoped password gate (single password, no username). |
+| `VK_WEB_PASSWORD_HOST` | Runtime | `kb.lklb.top` | Hostname that requires `VK_WEB_PASSWORD` (e.g., your public domain). |
+| `VK_WEB_PASSWORD_SECURE_COOKIE` | Runtime | `true` | Set auth cookie as `Secure`; keep enabled for HTTPS domains. |
 
 **Build-time variables** must be set when running `pnpm run build`. **Runtime variables** are read when the application starts.
 
@@ -143,6 +149,19 @@ VK_ALLOWED_ORIGINS=https://vk.example.com
 # Multiple origins (comma-separated)
 VK_ALLOWED_ORIGINS=https://vk.example.com,https://vk-staging.example.com
 ```
+
+If you expose Vibe Kanban to the public internet, you can require a password
+for a specific host:
+
+```bash
+VK_WEB_PASSWORD=your-strong-password
+VK_WEB_PASSWORD_HOST=vk.example.com
+VK_WEB_PASSWORD_SECURE_COOKIE=true
+```
+
+With this enabled, visitors on `VK_WEB_PASSWORD_HOST` must enter the password
+before the UI or `/api/*` routes are accessible. Local access via
+`127.0.0.1` is unaffected.
 
 ### Remote Deployment
 

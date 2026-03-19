@@ -30,6 +30,10 @@ export interface UseConversationHistoryResult {
   hasRunningProcess: boolean;
   /** Whether the conversation only has a single coding agent turn (no follow-ups) */
   isFirstTurn: boolean;
+  /** Whether execution processes list for this session is still loading */
+  isProcessListLoading: boolean;
+  /** Whether backend already reports conversation-related execution processes */
+  hasConversationProcesses: boolean;
 }
 import {
   makeLoadingPatch,
@@ -37,6 +41,11 @@ import {
   nextActionPatch,
   REMAINING_BATCH_SIZE,
 } from '@/shared/hooks/useConversationHistory/constants';
+import {
+  getSessionConversationCache,
+  setSessionConversationCache,
+} from '../lib/conversationSessionCache';
+import { trimCompactedEntries } from '../lib/compaction';
 
 /** Walk the next_action chain to find the first coding agent prompt. */
 function extractPromptFromActionChain(
@@ -67,9 +76,21 @@ export const useConversationHistory = ({
     isConnected,
   } = useExecutionProcessesContext();
   const { setTokenUsageInfo } = useEntries();
+  const attemptSessionId = (attempt as { session?: { id?: string } }).session
+    ?.id;
+  const initialCachedSnapshot = useMemo(
+    () =>
+      attemptSessionId ? getSessionConversationCache(attemptSessionId) : null,
+    [attemptSessionId]
+  );
   const executionProcesses = useRef<ExecutionProcess[]>(executionProcessesRaw);
-  const displayedExecutionProcesses = useRef<ExecutionProcessStateStore>({});
-  const loadedInitialEntries = useRef(false);
+  const displayedExecutionProcesses = useRef<ExecutionProcessStateStore>(
+    initialCachedSnapshot?.displayedExecutionProcesses ?? {}
+  );
+  const loadedInitialEntries = useRef(
+    !!initialCachedSnapshot &&
+      Object.keys(initialCachedSnapshot.displayedExecutionProcesses).length > 0
+  );
   const streamingProcessIdsRef = useRef<Set<string>>(new Set());
   const onEntriesUpdatedRef = useRef<OnEntriesUpdated | null>(null);
   const previousStatusMapRef = useRef<Map<string, ExecutionProcessStatus>>(
@@ -77,9 +98,21 @@ export const useConversationHistory = ({
   );
 
   // Track whether scripts have run in this conversation
-  const [hasSetupScriptRun, setHasSetupScriptRun] = useState(false);
-  const [hasCleanupScriptRun, setHasCleanupScriptRun] = useState(false);
-  const [hasRunningProcess, setHasRunningProcess] = useState(false);
+  const [hasSetupScriptRun, setHasSetupScriptRun] = useState(
+    initialCachedSnapshot?.hasSetupScriptRun ?? false
+  );
+  const [hasCleanupScriptRun, setHasCleanupScriptRun] = useState(
+    initialCachedSnapshot?.hasCleanupScriptRun ?? false
+  );
+  const [hasRunningProcess, setHasRunningProcess] = useState(
+    initialCachedSnapshot?.hasRunningProcess ?? false
+  );
+  const hasSetupScriptRunRef = useRef(hasSetupScriptRun);
+  const hasCleanupScriptRunRef = useRef(hasCleanupScriptRun);
+  const hasRunningProcessRef = useRef(hasRunningProcess);
+  const tokenUsageInfoRef = useRef<TokenUsageInfo | null>(
+    initialCachedSnapshot?.tokenUsageInfo ?? null
+  );
 
   // Derive whether this is the first turn (no follow-up processes exist)
   const isFirstTurn = useMemo(() => {
@@ -91,6 +124,18 @@ export const useConversationHistory = ({
     return codingAgentProcessCount <= 1;
   }, [executionProcessesRaw]);
 
+  const hasConversationProcesses = useMemo(
+    () =>
+      executionProcessesRaw.some(
+        (executionProcess) =>
+          executionProcess.run_reason === 'setupscript' ||
+          executionProcess.run_reason === 'cleanupscript' ||
+          executionProcess.run_reason === 'archivescript' ||
+          executionProcess.run_reason === 'codingagent'
+      ),
+    [executionProcessesRaw]
+  );
+
   const mergeIntoDisplayed = (
     mutator: (state: ExecutionProcessStateStore) => void
   ) => {
@@ -100,6 +145,15 @@ export const useConversationHistory = ({
   useEffect(() => {
     onEntriesUpdatedRef.current = onEntriesUpdated;
   }, [onEntriesUpdated]);
+  useEffect(() => {
+    hasSetupScriptRunRef.current = hasSetupScriptRun;
+  }, [hasSetupScriptRun]);
+  useEffect(() => {
+    hasCleanupScriptRunRef.current = hasCleanupScriptRun;
+  }, [hasCleanupScriptRun]);
+  useEffect(() => {
+    hasRunningProcessRef.current = hasRunningProcess;
+  }, [hasRunningProcess]);
 
   // Keep executionProcesses up to date
   useEffect(() => {
@@ -126,15 +180,16 @@ export const useConversationHistory = ({
       const controller = streamJsonPatchEntries<PatchType>(url, {
         onFinished: (allEntries) => {
           controller.close();
-          resolve(allEntries);
+          resolve(trimCompactedEntries(allEntries));
         },
         onError: (err) => {
           console.warn(
             `Error loading entries for historic execution process ${executionProcess.id}`,
             err
           );
+          const partialEntries = trimCompactedEntries(controller.getEntries());
           controller.close();
-          resolve([]);
+          resolve(partialEntries);
         },
       });
     });
@@ -483,6 +538,7 @@ export const useConversationHistory = ({
 
       // Update token usage info in context
       setTokenUsageInfo(latestTokenUsageInfo);
+      tokenUsageInfoRef.current = latestTokenUsageInfo;
 
       return allEntries;
     },
@@ -511,8 +567,18 @@ export const useConversationHistory = ({
       }
 
       onEntriesUpdatedRef.current?.(entries, modifiedAddEntryType, loading);
+
+      if (attemptSessionId) {
+        setSessionConversationCache(attemptSessionId, {
+          displayedExecutionProcesses: executionProcessState,
+          hasSetupScriptRun: hasSetupScriptRunRef.current,
+          hasCleanupScriptRun: hasCleanupScriptRunRef.current,
+          hasRunningProcess: hasRunningProcessRef.current,
+          tokenUsageInfo: tokenUsageInfoRef.current,
+        });
+      }
     },
-    [flattenEntriesForEmit]
+    [attemptSessionId, flattenEntriesForEmit]
   );
 
   // This emits its own events as they are streamed
@@ -831,21 +897,59 @@ export const useConversationHistory = ({
   }, [attempt.id, idListKey, executionProcessesRaw]);
 
   useEffect(() => {
-    displayedExecutionProcesses.current = {};
-    loadedInitialEntries.current = false;
+    if (isLoading) return;
+    if (executionProcesses.current.length > 0) return;
+
+    emitEntries(displayedExecutionProcesses.current, 'historic', false);
+  }, [attempt.id, idListKey, isLoading, emitEntries]);
+
+  useEffect(() => {
     streamingProcessIdsRef.current.clear();
     previousStatusMapRef.current.clear();
-    // Reset script run status when attempt changes
+    const cachedSnapshot = attemptSessionId
+      ? getSessionConversationCache(attemptSessionId)
+      : null;
+
+    if (cachedSnapshot) {
+      displayedExecutionProcesses.current =
+        cachedSnapshot.displayedExecutionProcesses;
+      loadedInitialEntries.current =
+        Object.keys(cachedSnapshot.displayedExecutionProcesses).length > 0;
+      setHasSetupScriptRun(cachedSnapshot.hasSetupScriptRun);
+      hasSetupScriptRunRef.current = cachedSnapshot.hasSetupScriptRun;
+      setHasCleanupScriptRun(cachedSnapshot.hasCleanupScriptRun);
+      hasCleanupScriptRunRef.current = cachedSnapshot.hasCleanupScriptRun;
+      setHasRunningProcess(cachedSnapshot.hasRunningProcess);
+      hasRunningProcessRef.current = cachedSnapshot.hasRunningProcess;
+      setTokenUsageInfo(cachedSnapshot.tokenUsageInfo);
+      tokenUsageInfoRef.current = cachedSnapshot.tokenUsageInfo;
+      emitEntries(displayedExecutionProcesses.current, 'initial', false);
+      return;
+    }
+
+    displayedExecutionProcesses.current = {};
+    loadedInitialEntries.current = false;
     setHasSetupScriptRun(false);
+    hasSetupScriptRunRef.current = false;
     setHasCleanupScriptRun(false);
+    hasCleanupScriptRunRef.current = false;
     setHasRunningProcess(false);
-    emitEntries(displayedExecutionProcesses.current, 'initial', true);
-  }, [attempt.id, emitEntries]);
+    hasRunningProcessRef.current = false;
+    setTokenUsageInfo(null);
+    tokenUsageInfoRef.current = null;
+    emitEntries(
+      displayedExecutionProcesses.current,
+      'initial',
+      !!attemptSessionId
+    );
+  }, [attempt.id, attemptSessionId, emitEntries, setTokenUsageInfo]);
 
   return {
     hasSetupScriptRun,
     hasCleanupScriptRun,
     hasRunningProcess,
     isFirstTurn,
+    isProcessListLoading: isLoading,
+    hasConversationProcesses,
   };
 };

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useMemo, useEffect } from 'react';
 import { sessionsApi } from '@/shared/lib/api';
 import type { Session } from 'shared/types';
 
@@ -9,8 +9,8 @@ interface UseWorkspaceSessionsOptions {
 
 /** Discriminated union for session selection state */
 export type SessionSelection =
-  | { mode: 'existing'; sessionId: string }
-  | { mode: 'new' };
+  | { mode: 'existing'; sessionId: string; workspaceId: string | undefined }
+  | { mode: 'new'; workspaceId: string | undefined };
 
 interface UseWorkspaceSessionsResult {
   sessions: Session[];
@@ -38,56 +38,84 @@ export function useWorkspaceSessions(
   const [selection, setSelection] = useState<SessionSelection | undefined>(
     undefined
   );
-  const prevWorkspaceIdRef = useRef(workspaceId);
+  const [cachedSessions, setCachedSessions] = useState<Session[]>([]);
 
-  const { data: sessions = [], isLoading } = useQuery<Session[]>({
+  const { data, isLoading } = useQuery<Session[]>({
     queryKey: ['workspaceSessions', workspaceId],
     queryFn: () => sessionsApi.getByWorkspace(workspaceId!),
     enabled: enabled && !!workspaceId,
   });
 
-  // Combined effect: handle workspace changes and auto-select sessions
-  // This replaces two separate effects that had a race condition where the reset
-  // effect would fire after auto-select when sessions were cached, undoing the selection.
   useEffect(() => {
-    const workspaceChanged = prevWorkspaceIdRef.current !== workspaceId;
-    prevWorkspaceIdRef.current = workspaceId;
+    setCachedSessions([]);
+  }, [workspaceId]);
 
-    if (sessions.length > 0) {
-      // Sessions are ordered by most recently used, so first is the most recently used
-      // Always select first session when sessions are available for this workspace
-      // Only preserve new session mode within the same workspace
-      setSelection((prev) => {
-        if (prev?.mode === 'new' && !workspaceChanged) return prev;
-        return { mode: 'existing', sessionId: sessions[0].id };
-      });
-    } else {
-      setSelection(undefined);
+  useEffect(() => {
+    if (!data) {
+      return;
     }
-  }, [workspaceId, sessions]);
 
-  const isNewSessionMode = selection?.mode === 'new' || sessions.length === 0;
-  const selectedSessionId =
-    selection?.mode === 'existing' ? selection.sessionId : undefined;
+    if (data.length > 0) {
+      setCachedSessions(data);
+      return;
+    }
+
+    if (!isLoading) {
+      setCachedSessions([]);
+    }
+  }, [data, isLoading]);
+
+  const sessions = useMemo(() => {
+    if (data && data.length > 0) {
+      return data;
+    }
+    if (data && data.length === 0 && !isLoading) {
+      return data;
+    }
+    return cachedSessions;
+  }, [data, isLoading, cachedSessions]);
+
+  const scopedSelection =
+    selection && selection.workspaceId === workspaceId ? selection : undefined;
+
+  const hasSelectedSession =
+    scopedSelection?.mode === 'existing' &&
+    sessions.some((session) => session.id === scopedSelection.sessionId);
+
+  const isNewSessionMode =
+    scopedSelection?.mode === 'new' || (!isLoading && sessions.length === 0);
+
+  const selectedSessionId = isNewSessionMode
+    ? undefined
+    : hasSelectedSession
+      ? scopedSelection.sessionId
+      : sessions[0]?.id;
 
   const selectedSession = useMemo(
     () => sessions.find((s) => s.id === selectedSessionId),
     [sessions, selectedSessionId]
   );
 
-  const selectSession = useCallback((sessionId: string) => {
-    setSelection({ mode: 'existing', sessionId });
-  }, []);
+  const selectSession = useCallback(
+    (sessionId: string) => {
+      setSelection({ mode: 'existing', sessionId, workspaceId });
+    },
+    [workspaceId]
+  );
 
   const selectLatestSession = useCallback(() => {
     if (sessions.length > 0) {
-      setSelection({ mode: 'existing', sessionId: sessions[0].id });
+      setSelection({
+        mode: 'existing',
+        sessionId: sessions[0].id,
+        workspaceId,
+      });
     }
-  }, [sessions]);
+  }, [sessions, workspaceId]);
 
   const startNewSession = useCallback(() => {
-    setSelection({ mode: 'new' });
-  }, []);
+    setSelection({ mode: 'new', workspaceId });
+  }, [workspaceId]);
 
   return {
     sessions,

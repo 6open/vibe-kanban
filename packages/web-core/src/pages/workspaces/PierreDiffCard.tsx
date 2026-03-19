@@ -193,6 +193,8 @@ interface PierreDiffCardProps {
   onToggle: () => void;
   workspaceId: string;
   className: string;
+  isContentLoading?: boolean;
+  onLoadContent?: () => void;
 }
 
 type ExtendedCommentAnnotation =
@@ -213,6 +215,8 @@ export function PierreDiffCard({
   onToggle,
   workspaceId,
   className = '',
+  isContentLoading = false,
+  onLoadContent,
 }: PierreDiffCardProps) {
   const { t } = useTranslation('tasks');
   const { theme } = useTheme();
@@ -460,6 +464,7 @@ export function PierreDiffCard({
   const [forceExpanded, setForceExpanded] = useState(false);
   const totalLines = additions + deletions;
   const isLargeDiff = totalLines > LARGE_DIFF_THRESHOLD;
+  const isContentOmitted = diff.contentOmitted;
   const shouldShowPlaceholder = expanded && isLargeDiff && !forceExpanded;
 
   return (
@@ -544,7 +549,25 @@ export function PierreDiffCard({
 
       {expanded && (
         <div className="bg-primary rounded-b-sm overflow-hidden">
-          {shouldShowPlaceholder ? (
+          {isContentOmitted ? (
+            <div className="p-base bg-panel border-t border-border-subtle">
+              <div className="flex items-center justify-between gap-base">
+                <div className="text-sm text-low">
+                  Diff content is not loaded yet.
+                </div>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onLoadContent?.();
+                  }}
+                  disabled={isContentLoading}
+                  className="text-sm text-brand hover:text-brand-hover transition-colors disabled:text-low disabled:cursor-not-allowed"
+                >
+                  {isContentLoading ? 'Loading...' : 'Load file diff'}
+                </button>
+              </div>
+            </div>
+          ) : shouldShowPlaceholder ? (
             <div className="p-base bg-warning/5 border-t border-warning/20">
               <div className="flex items-center justify-between gap-base">
                 <div className="text-sm text-low">

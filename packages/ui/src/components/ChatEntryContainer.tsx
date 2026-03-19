@@ -4,11 +4,12 @@ import {
   UserIcon,
   ListChecksIcon,
   GearIcon,
+  SparkleIcon,
   IconProps,
 } from '@phosphor-icons/react';
 import { cn } from '../lib/cn';
 
-type Variant = 'user' | 'plan' | 'plan_denied' | 'system';
+type Variant = 'user' | 'assistant' | 'plan' | 'plan_denied' | 'system';
 
 export interface ChatEntryStatusLike {
   status: string;
@@ -24,9 +25,15 @@ interface VariantConfig {
 const variantConfig: Record<Variant, VariantConfig> = {
   user: {
     icon: UserIcon,
-    border: 'border-border',
-    headerBg: '',
-    bg: '',
+    border: 'border-sky-200 dark:border-sky-800/60',
+    headerBg: 'bg-sky-100/70 dark:bg-sky-900/40',
+    bg: 'bg-sky-50/70 dark:bg-sky-950/25',
+  },
+  assistant: {
+    icon: SparkleIcon,
+    border: 'border-amber-200 dark:border-amber-800/60',
+    headerBg: 'bg-amber-100/70 dark:bg-amber-900/35',
+    bg: 'bg-amber-50/70 dark:bg-amber-950/20',
   },
   plan: {
     icon: ListChecksIcon,

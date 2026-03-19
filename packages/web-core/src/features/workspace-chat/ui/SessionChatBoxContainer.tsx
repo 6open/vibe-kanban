@@ -27,6 +27,7 @@ import { useSessionQueueInteraction } from '../model/hooks/useSessionQueueIntera
 import { useSessionSend } from '../model/hooks/useSessionSend';
 import { useSessionAttachments } from '../model/hooks/useSessionAttachments';
 import { useMessageEditRetry } from '../model/hooks/useMessageEditRetry';
+import { warmConversationCacheForSessions } from '../model/lib/conversationSessionCache';
 import { useBranchStatus } from '@/shared/hooks/useBranchStatus';
 import { useWorkspaceBranch } from '../model/hooks/useWorkspaceBranch';
 import { useApprovalMutation } from '../model/hooks/useApprovalMutation';
@@ -161,6 +162,14 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
   const sessionId = session?.id;
   const queryClient = useQueryClient();
   const appNavigation = useAppNavigation();
+  const sessionIdsKey = useMemo(
+    () => sessions.map((item) => item.id).join(','),
+    [sessions]
+  );
+  const sessionsToWarmIds = useMemo(
+    () => sessions.map((item) => item.id).filter((id) => id !== sessionId),
+    [sessions, sessionId]
+  );
 
   const { executeAction } = useActions();
   const actionCtx = useActionVisibilityContext();
@@ -179,6 +188,12 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     if (!workspaceId) return;
     appNavigation.goToWorkspace(workspaceId);
   }, [appNavigation, workspaceId]);
+
+  useEffect(() => {
+    if (!workspaceId || sessions.length === 0) return;
+    if (sessionsToWarmIds.length === 0) return;
+    warmConversationCacheForSessions(sessionsToWarmIds);
+  }, [workspaceId, sessionIdsKey, sessionsToWarmIds, sessions.length]);
 
   // Get entries early to extract pending approval for scratch key
   const { entries } = useEntries();
@@ -481,7 +496,7 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
       cancelDebouncedSave();
       setLocalMessage('');
       clearUploadedImages();
-      if (isNewSessionMode) await clearDraft();
+      await clearDraft();
       if (!isSlashCommand) {
         reviewContext?.clearComments();
       }
@@ -493,7 +508,6 @@ export function SessionChatBoxContainer(props: SessionChatBoxContainerProps) {
     cancelDebouncedSave,
     setLocalMessage,
     clearUploadedImages,
-    isNewSessionMode,
     clearDraft,
     reviewContext,
   ]);

@@ -127,6 +127,16 @@ impl ConversationPatch {
         }]))
         .unwrap()
     }
+
+    /// Clear all conversation entries.
+    pub fn clear_entries() -> Patch {
+        from_value(json!([{
+            "op": PatchOperation::Replace,
+            "path": "/entries",
+            "value": []
+        }]))
+        .unwrap()
+    }
 }
 
 /// Extract the entry index and `NormalizedEntry` from a JsonPatch if it contains one

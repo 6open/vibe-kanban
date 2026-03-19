@@ -3,10 +3,12 @@ use std::{net::IpAddr, sync::OnceLock};
 use axum::{
     body::Body,
     extract::Request,
-    http::{StatusCode, header},
+    http::{HeaderName, StatusCode, header},
     response::Response,
 };
 use url::Url;
+
+const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct OriginKey {
@@ -85,14 +87,29 @@ fn get_origin_header<B>(req: &Request<B>) -> Option<&str> {
 }
 
 fn get_host_header<B>(req: &Request<B>) -> Option<&str> {
-    get_header(req, header::HOST)
+    // When running behind a proxy/tunnel (e.g. cloudflared), Host can be an
+    // internal address like 127.0.0.1:16385 while the browser Origin remains
+    // the public host. Prefer forwarded host for origin validation.
+    get_header(req, X_FORWARDED_HOST).or_else(|| get_header(req, header::HOST))
+}
+
+fn first_forwarded_value(value: &str) -> &str {
+    value.split(',').next().unwrap_or(value).trim()
 }
 
 fn get_header<B>(req: &Request<B>, name: header::HeaderName) -> Option<&str> {
-    req.headers()
+    let is_forwarded_host = name == X_FORWARDED_HOST;
+    let value = req
+        .headers()
         .get(name)
         .and_then(|v| v.to_str().ok())
-        .map(str::trim)
+        .map(str::trim)?;
+
+    if is_forwarded_host {
+        return Some(first_forwarded_value(value));
+    }
+
+    Some(value)
 }
 
 fn is_relay_request<B>(req: &Request<B>) -> bool {
@@ -254,6 +271,20 @@ mod tests {
 
         // Explicit default port matches implicit
         let mut req = make_request(Some("http://example.com:80"), Some("example.com"));
+        assert!(validate_origin(&mut req).is_ok());
+    }
+
+    #[test]
+    fn forwarded_host_allows_ws_origin_through_tunnel() {
+        let mut req = Request::builder()
+            .uri("/api/workspaces/streams/ws")
+            .method("GET")
+            .header(header::ORIGIN, "https://kb.lklb.top")
+            .header(header::HOST, "127.0.0.1:16385")
+            .header("x-forwarded-host", "kb.lklb.top")
+            .body(Body::empty())
+            .unwrap();
+
         assert!(validate_origin(&mut req).is_ok());
     }
 }

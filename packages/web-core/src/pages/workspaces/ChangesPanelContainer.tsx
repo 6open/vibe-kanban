@@ -9,6 +9,7 @@ import { useChangesView } from '@/shared/hooks/useChangesView';
 import { useWorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 import { useScrollSyncStateMachine } from '@/shared/hooks/useScrollSyncStateMachine';
 import { usePersistedExpanded } from '@/shared/stores/useUiPreferencesStore';
+import { workspacesApi } from '@/shared/lib/api';
 import { PierreDiffCard } from './PierreDiffCard';
 import type { Diff, DiffChangeKind } from 'shared/types';
 
@@ -53,28 +54,45 @@ interface ChangesPanelContainerProps {
   workspaceId: string;
 }
 
+function getDiffPath(diff: Diff): string {
+  return diff.newPath || diff.oldPath || '';
+}
+
 const PersistedDiffItem = memo(function PersistedDiffItem({
   diff,
   initialExpanded,
   workspaceId,
+  isContentLoading,
+  onLoadContent,
 }: {
   diff: Diff;
   initialExpanded: boolean;
   workspaceId: string;
+  isContentLoading: boolean;
+  onLoadContent: (path: string) => void;
 }) {
-  const path = diff.newPath || diff.oldPath || '';
+  const path = getDiffPath(diff);
   const [expanded, toggle] = usePersistedExpanded(
     `diff:${path}`,
     initialExpanded
   );
+  const handleToggle = useCallback(() => {
+    const nextExpanded = !expanded;
+    toggle();
+    if (nextExpanded && diff.contentOmitted) {
+      onLoadContent(path);
+    }
+  }, [diff.contentOmitted, expanded, onLoadContent, path, toggle]);
 
   return (
     <PierreDiffCard
       diff={diff}
       expanded={expanded}
-      onToggle={toggle}
+      onToggle={handleToggle}
       workspaceId={workspaceId}
       className=""
+      isContentLoading={isContentLoading}
+      onLoadContent={() => onLoadContent(path)}
     />
   );
 });
@@ -84,6 +102,10 @@ export function ChangesPanelContainer({
   workspaceId,
 }: ChangesPanelContainerProps) {
   const { diffs } = useWorkspaceContext();
+  const [diffContentByPath, setDiffContentByPath] = useState<
+    Record<string, Diff>
+  >({});
+  const [loadingPaths, setLoadingPaths] = useState<Record<string, boolean>>({});
   const {
     selectedFilePath,
     selectedLineNumber,
@@ -98,10 +120,23 @@ export function ChangesPanelContainer({
     endIndex: 0,
   });
   const [processedPaths] = useState(() => new Set<string>());
+  useEffect(() => {
+    setDiffContentByPath({});
+    setLoadingPaths({});
+  }, [workspaceId]);
+
+  const mergedDiffs = useMemo(
+    () =>
+      diffs.map((diff) => {
+        const path = getDiffPath(diff);
+        return path && diffContentByPath[path] ? diffContentByPath[path] : diff;
+      }),
+    [diffs, diffContentByPath]
+  );
 
   const diffItems = useMemo(() => {
-    return sortDiffs(diffs).map((diff) => {
-      const path = diff.newPath || diff.oldPath || '';
+    return sortDiffs(mergedDiffs).map((diff) => {
+      const path = getDiffPath(diff);
 
       let initialExpanded = true;
       if (!processedPaths.has(path)) {
@@ -111,12 +146,12 @@ export function ChangesPanelContainer({
 
       return { diff, initialExpanded };
     });
-  }, [diffs, processedPaths]);
+  }, [mergedDiffs, processedPaths]);
 
   const pathToIndex = useMemo(() => {
     const map = new Map<string, number>();
     diffItems.forEach(({ diff }, index) => {
-      const path = diff.newPath || diff.oldPath || '';
+      const path = getDiffPath(diff);
       map.set(path, index);
     });
     return map;
@@ -126,9 +161,39 @@ export function ChangesPanelContainer({
     (index: number): string | null => {
       const item = diffItems[index];
       if (!item) return null;
-      return item.diff.newPath || item.diff.oldPath || null;
+      return getDiffPath(item.diff) || null;
     },
     [diffItems]
+  );
+
+  const handleLoadDiffContent = useCallback(
+    async (path: string) => {
+      if (!path || loadingPaths[path]) return;
+
+      const existing = diffContentByPath[path];
+      if (existing && !existing.contentOmitted) return;
+
+      setLoadingPaths((prev) => ({ ...prev, [path]: true }));
+      try {
+        const diff = await workspacesApi.getDiffFile(workspaceId, path);
+        if (diff) {
+          const resolvedPath = getDiffPath(diff) || path;
+          setDiffContentByPath((prev) => ({
+            ...prev,
+            [resolvedPath]: diff,
+          }));
+        }
+      } catch (error) {
+        console.warn(`Failed to load diff content for ${path}`, error);
+      } finally {
+        setLoadingPaths((prev) => {
+          const next = { ...prev };
+          delete next[path];
+          return next;
+        });
+      }
+    },
+    [diffContentByPath, loadingPaths, workspaceId]
   );
 
   const getTopFilePath = useCallback(
@@ -300,9 +365,11 @@ export function ChangesPanelContainer({
         diff={diff}
         initialExpanded={initialExpanded ?? true}
         workspaceId={workspaceId}
+        isContentLoading={!!loadingPaths[getDiffPath(diff)]}
+        onLoadContent={handleLoadDiffContent}
       />
     ),
-    []
+    [handleLoadDiffContent, loadingPaths]
   );
 
   return (

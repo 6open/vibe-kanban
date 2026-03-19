@@ -11,6 +11,7 @@ import {
   TrashIcon,
   WarningIcon,
   ArrowUpIcon,
+  ArrowDownIcon,
   ArrowsOutIcon,
   GithubLogoIcon,
 } from '@phosphor-icons/react';
@@ -180,6 +181,7 @@ interface SessionChatBoxProps<TExecutor extends string = string> {
   onViewCode?: () => void;
   onOpenWorkspace?: () => void;
   onScrollToPreviousMessage?: () => void;
+  onScrollToBottom?: () => void;
   tokenUsageInfo?: ContextUsageInfo | null;
   supportsContextUsage?: boolean;
   dropzone?: DropzoneProps;
@@ -239,6 +241,7 @@ export function SessionChatBox<TExecutor extends string = string>({
   onViewCode,
   onOpenWorkspace,
   onScrollToPreviousMessage,
+  onScrollToBottom,
   tokenUsageInfo,
   supportsContextUsage,
   dropzone,
@@ -779,6 +782,14 @@ export function SessionChatBox<TExecutor extends string = string>({
                   title={t('conversation.actions.scrollToPreviousMessage')}
                   aria-label={t('conversation.actions.scrollToPreviousMessage')}
                   onClick={onScrollToPreviousMessage}
+                />
+              )}
+              {onScrollToBottom && (
+                <ToolbarIconButton
+                  icon={ArrowDownIcon}
+                  title={t('conversation.actions.scrollToBottom')}
+                  aria-label={t('conversation.actions.scrollToBottom')}
+                  onClick={onScrollToBottom}
                 />
               )}
               {renderAgentIcon?.(agent, 'size-icon-xl')}

@@ -13,6 +13,12 @@ import { useDiffViewStore } from '@/shared/stores/useDiffViewStore';
 import type { DiffStats } from 'shared/types';
 import { useAppNavigation } from '@/shared/hooks/useAppNavigation';
 import { useCurrentAppDestination } from '@/shared/hooks/useCurrentAppDestination';
+import { useIsMobile } from '@/shared/hooks/useIsMobile';
+import {
+  RIGHT_MAIN_PANEL_MODES,
+  useMobileActiveTab,
+  useWorkspacePanelState,
+} from '@/shared/stores/useUiPreferencesStore';
 
 import { WorkspaceContext } from '@/shared/hooks/useWorkspaceContext';
 
@@ -28,6 +34,11 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
 
   // Derive isCreateMode from URL path instead of prop to allow provider to persist across route changes
   const isCreateMode = currentDestination?.kind === 'workspaces-create';
+  const isMobile = useIsMobile();
+  const [mobileTab] = useMobileActiveTab();
+  const { rightMainPanelMode } = useWorkspacePanelState(
+    isCreateMode ? undefined : workspaceId
+  );
 
   // Fetch workspaces for sidebar display
   const {
@@ -69,6 +80,12 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   );
   const hasPrAttached = !!currentWorkspaceSummary?.prStatus;
 
+  const shouldLoadDiffList =
+    !!workspaceId &&
+    !isCreateMode &&
+    (rightMainPanelMode === RIGHT_MAIN_PANEL_MODES.CHANGES ||
+      (isMobile && mobileTab === 'changes'));
+
   // GitHub comments hook (fetching, normalization, and helpers)
   const {
     gitHubComments,
@@ -86,7 +103,9 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   });
 
   // Stream diffs for the current workspace
-  const { diffs } = useDiffStream(workspaceId ?? null, !isCreateMode);
+  const { diffs } = useDiffStream(workspaceId ?? null, shouldLoadDiffList, {
+    statsOnly: true,
+  });
 
   const diffPaths = useMemo(
     () =>
@@ -101,12 +120,28 @@ export function WorkspaceProvider({ children }: WorkspaceProviderProps) {
   }, [diffPaths]);
 
   const diffStats: DiffStats = useMemo(
-    () => ({
-      files_changed: diffs.length,
-      lines_added: diffs.reduce((sum, d) => sum + (d.additions ?? 0), 0),
-      lines_removed: diffs.reduce((sum, d) => sum + (d.deletions ?? 0), 0),
-    }),
-    [diffs]
+    () =>
+      shouldLoadDiffList
+        ? {
+            files_changed: diffs.length,
+            lines_added: diffs.reduce((sum, d) => sum + (d.additions ?? 0), 0),
+            lines_removed: diffs.reduce(
+              (sum, d) => sum + (d.deletions ?? 0),
+              0
+            ),
+          }
+        : {
+            files_changed: currentWorkspaceSummary?.filesChanged ?? 0,
+            lines_added: currentWorkspaceSummary?.linesAdded ?? 0,
+            lines_removed: currentWorkspaceSummary?.linesRemoved ?? 0,
+          },
+    [
+      shouldLoadDiffList,
+      diffs,
+      currentWorkspaceSummary?.filesChanged,
+      currentWorkspaceSummary?.linesAdded,
+      currentWorkspaceSummary?.linesRemoved,
+    ]
   );
 
   const isLoading = isLoadingList || isLoadingWorkspace;
